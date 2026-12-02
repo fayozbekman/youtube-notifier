@@ -1,0 +1,35 @@
+name: Token Expiry Reminder
+
+on:
+  schedule:
+    - cron: "0 4 26,27 2 *"
+  workflow_dispatch: {}
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram reminder
+        shell: pwsh
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $isScheduled = $env:EVENT_NAME -eq "schedule"
+          if ($isScheduled -and (Get-Date).Year -ne 2027) {
+            Write-Host "Not 2027, nothing to send."
+            exit 0
+          }
+          $prefix = if ($isScheduled) { "" } else { "(test) " }
+          $text = $prefix + "Token reminder: the GitHub token used by cron-job.org expires on 2027-03-01. Create a new fine-grained token (Actions: Read and write, only youtube-notifier) and paste it into the Authorization header of both cron-job.org jobs (Bearer <token>). Otherwise the bot stops on March 1."
+          $uri = "https://api.telegram.org/bot$($env:TELEGRAM_BOT_TOKEN)/sendMessage"
+          $json = @{ chat_id = $env:TELEGRAM_CHAT_ID; text = $text } | ConvertTo-Json
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+          $result = Invoke-RestMethod -Uri $uri -Method Post -Body $bytes -ContentType "application/json; charset=utf-8"
+          if (-not $result.ok) {
+            Write-Error "sendMessage failed: $($result | ConvertTo-Json -Compress)"
+            exit 1
+          }
+          Write-Host "Reminder sent."
+          exit 0
