@@ -38,11 +38,25 @@ if (Test-Path $OffsetPath) {
 }
 
 $updatesUri = "https://api.telegram.org/bot$token/getUpdates?offset=$offset&timeout=0"
-$updates = Invoke-RestMethod -Uri $updatesUri -Method Get
+# Transient network errors (e.g. "Connection reset by peer") happen now and
+# then. Retry a few times; if Telegram stays unreachable, skip this run quietly
+# (the offset is unchanged, so the next run picks the messages up).
+$updates = $null
+for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try {
+        $updates = Invoke-RestMethod -Uri $updatesUri -Method Get -TimeoutSec 20
+        if ($updates.ok) { break }
+        Write-Warning "getUpdates returned not-ok: $($updates | ConvertTo-Json -Compress)"
+    } catch {
+        Write-Warning "getUpdates attempt $attempt failed: $($_.Exception.Message)"
+    }
+    $updates = $null
+    Start-Sleep -Seconds (2 * $attempt)
+}
 
-if (-not $updates.ok) {
-    Write-Error "getUpdates failed: $($updates | ConvertTo-Json -Compress)"
-    exit 1
+if ($null -eq $updates) {
+    Write-Warning "Telegram unreachable this run; will retry next run."
+    exit 0
 }
 
 $maxUpdateId = $offset - 1
